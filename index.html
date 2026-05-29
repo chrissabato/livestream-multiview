@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Multi-View Dashboard</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide icons for the trash/remove button -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    <!-- NEW: Load HLS.js for cross-browser HLS support -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.8/hls.min.js"></script>
+    <style>
+        /* Custom font import for aesthetics */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+        .container-shadow {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 5px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+        .input-field {
+             @apply mt-1 block w-full px-4 py-2 border-gray-300 focus:ring-blue-500 focus:border-blue-500 rounded-lg border-2 sm:text-sm transition duration-150 ease-in-out;
+        }
+        .select-field {
+            @apply mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-lg border-2 transition duration-150 ease-in-out;
+        }
+
+        /* Video Player Grid Layout Styling */
+        .video-grid {
+            display: grid;
+            gap: 0; /* Seamless view */
+            width: 100%;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* Dynamic grid columns based on JS calculation */
+        .video-grid[data-cols="1"] { grid-template-columns: repeat(1, 1fr); }
+        .video-grid[data-cols="2"] { grid-template-columns: repeat(2, 1fr); }
+        .video-grid[data-cols="3"] { grid-template-columns: repeat(3, 1fr); }
+        .video-grid[data-cols="4"] { grid-template-columns: repeat(4, 1fr); }
+        .video-grid[data-cols="5"] { grid-template-columns: repeat(5, 1fr); }
+
+        /* Style for the video containers to enforce 16:9 aspect ratio */
+        .video-container {
+            position: relative;
+            overflow: hidden;
+            height: 0; /* Essential for padding hack */
+            padding-bottom: 56.25%; /* 9 / 16 * 100 = 56.25% for 16:9 */
+        }
+        .video-container iframe, 
+        .video-container video,
+        /* Target the Boxcast player div to make it fill the container */
+        .video-container .boxcast-player-wrapper {
+            position: absolute; /* Place content over padding hack area */
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+            display: block;
+        }
+        /* Ensure the Boxcast player div inside the wrapper also fills its space */
+        .boxcast-player-container, .boxcast-boxoffice {
+             width: 100%;
+             height: 100%;
+        }
+
+        /* * Native Fullscreen Styling: 
+         * When the #results container enters native browser fullscreen, 
+         * ensure it covers the entire screen, overrides max-width, and provides a black background.
+         */
+        #results:fullscreen {
+            width: 100vw;
+            height: 100vh;
+            max-width: 100vw !important; 
+            margin: 0;
+            padding: 0;
+            background-color: #000;
+            /* Flex properties ensure content centers if it doesn't immediately fill the space, but mostly for safety */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        /* Ensure the video grid fills the fullscreen element */
+        #results:fullscreen #videoPlayerOutput {
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+    <!-- Script for Boxcast player library (loaded here to be available when needed) -->
+    <script src="https://js.boxcast.com/v3.min.js"></script>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-start p-4 bg-gray-900">
+
+    <!-- Form & Controls Section (Max-width 6XL for more space) -->
+    <div id="controls-section" class="w-full max-w-6xl bg-gray-800 p-8 rounded-xl container-shadow mb-6">
+        <h1 class="text-3xl font-bold text-gray-200 mb-2">Multi-Source Video Input</h1>
+        <p class="text-gray-300 mb-6">Add one or more video sources below.</p>
+
+        <form id="videoSourceForm" class="space-y-6">
+            <!-- Dynamic Source Entries Container -->
+            <div id="sourceEntriesContainer" class="space-y-4">
+                <!-- Source entries will be injected here -->
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4 pt-4 border-t border-gray-200">
+                <button type="button" id="addSourceBtn"
+                        class="flex-1 flex items-center justify-center py-2 px-4 border border-blue-500 rounded-lg shadow-sm text-sm font-medium text-blue-500 bg-white hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition duration-150 ease-in-out">
+                    <i data-lucide="plus" class="w-4 h-4 mr-2"></i>
+                    Add Another Source
+                </button>
+
+                <button type="submit" id="generateBtn"
+                        class="flex-1 flex justify-center py-2 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-500 hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition duration-150 ease-in-out">
+                    Generate Multi-View (0)
+                </button>
+            </div>
+        </form>
+
+        <p id="errorMsg" class="text-red-600 mt-4 hidden text-sm"></p>
+    </div>
+
+
+
+    <!-- Bookmarklet -->
+    <div class="flex flex-col md:flex-row md:justify-center md:gap-8 items-start">
+
+        <!-- Card 1: Hudl BlueFrame ID Bookmarklet -->
+        <div class="p-6 max-w-sm w-full bg-gray-950 rounded-xl shadow-xl space-y-3 mb-6 transition hover:shadow-2xl">
+            <h3 class="text-xl font-extrabold text-white">
+                Hudl BlueFrame ID
+            </h3>
+            <p class="text-sm text-gray-400 leading-relaxed text-xs">
+                Drag this button onto your bookmarks bar. Click the bookmarklet while viewing a Hudl video page to attempt to copy the broadcast ID to your clipboard.
+            </p>
+            
+            <a 
+                href="javascript:(function(){const copyToClipboard=(text)=>{const textarea=document.createElement('textarea');textarea.value=text;textarea.style.position='fixed';textarea.style.opacity=0;document.body.appendChild(textarea);textarea.focus();textarea.select();try{document.execCommand('copy');console.log('ID Copied:',text);}catch(err){console.error('Failed to copy:',err);}document.body.removeChild(textarea);};const iframe=document.getElementById('broadcast-embed-iframe');if(iframe&&iframe.src){const url=iframe.src;const match=url.match(/embed\/(\d+)/);if(match&&match[1]){copyToClipboard(match[1]);}else{console.warn('Could not extract the broadcast ID from the iframe URL.');}}else{console.warn('Could not find video iframe.');}})();"
+                class="text-base block px-6 py-3 mt-4 bg-gray-900 text-white font-bold rounded-lg shadow-lg hover:bg-gray-950 transition duration-150 ease-in-out cursor-grab text-center ring-4 ring-offset-1 ring-stone-900/50"
+                title="Drag this link to your bookmarks bar"
+            >
+                BlueFrame ID From Hudl
+            </a>
+        </div>
+
+        <!-- Card 2: Boxcast Channel Bookmarklet -->
+        <div class="p-6 max-w-sm w-full bg-gray-950 rounded-xl shadow-xl space-y-3 mb-6 transition hover:shadow-2xl">
+            <h3 class="text-xl font-extrabold text-white">
+                Boxcast Channel ID
+            </h3>
+            <p class="text-sm text-gray-400 leading-relaxed text-xs">
+                Drag this button onto your bookmarks bar. Click the bookmarklet while viewing a Boxcast embed (e.g., on Sidearm) to copy the channel ID to your clipboard.
+            </p>
+            
+            <a 
+                href="javascript:(function(){const%20e%3Ddocument.querySelector('div%5Bid%5E%3D%22boxcast-widget-%22%5D');if(e){const%20t%3De.id.split('-').pop();navigator.clipboard.writeText(t).then(()%3D%3E{alert('Boxcast%20ID%20successfully%20copied%20to%20clipboard%3A%20'+t)}).catch(e%3D%3E{console.error('Could%20not%20copy%20text%3A%20',e),alert('Could%20not%20copy%20Boxcast%20ID%20to%20clipboard.%20Check%20the%20console%20for%20details.')})}else%20alert('Boxcast%20widget%20element%20not%20found%20on%20this%20page.')})()"                class="text-base block px-6 py-3 mt-4 bg-gray-900 text-white font-bold rounded-lg shadow-lg hover:bg-gray-950 transition duration-150 ease-in-out cursor-grab text-center ring-4 ring-offset-1 ring-stone-900/50"
+                title="Drag this link to your bookmarks bar"
+            >
+                Boxcast Channel From Sidearm
+            </a>
+        </div>
+
+    </div>
+
+
+
+
+    <!-- Multi-View Player Section (Borderless, relative container for overlay) -->
+    <!-- Max-w-6xl mx-auto centers the content when not in fullscreen mode -->
+    <div id="results" class="w-full relative hidden max-w-6xl mx-auto">
+        
+        <div id="videoPlayerOutput" class="w-full">
+            <!-- Videos and placeholders will be injected here -->
+        </div>
+
+        <!-- Overlay controls for full screen toggle -->
+        <div id="playerControls" class="absolute top-0 right-0 z-10 p-4">
+            <button type="button" id="toggleViewBtn"
+                    class="flex items-center text-sm font-medium text-white/70 hover:text-white/100 bg-black/70 hover:bg-black/90 backdrop-blur-sm p-2 rounded-lg transition duration-150 shadow-lg">
+                <!-- Initial state: Button shows 'Toggle Full Screen' -->
+                <i data-lucide="maximize" class="w-4 h-4 mr-1"></i>
+                Toggle Full Screen
+            </button>
+        </div>
+        
+        <!-- Source details section (hidden when browser is in fullscreen) -->
+        <div id="sourceDetailsSection" class="w-full max-w-6xl mx-auto p-4 bg-white rounded-b-lg container-shadow mt-2 hidden">
+            <h2 class="text-lg font-semibold text-gray-700 mb-3">Source Details</h2>
+            <div id="resultOutput" class="bg-white rounded-lg text-sm text-gray-700">
+                <!-- Source data will be injected here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const container = document.getElementById('sourceEntriesContainer');
+        const form = document.getElementById('videoSourceForm');
+        const submitBtn = form.querySelector('button[type="submit"]');
+        const resultsDiv = document.getElementById('results');
+        const resultOutput = document.getElementById('resultOutput');
+        const videoPlayerOutput = document.getElementById('videoPlayerOutput');
+        const errorMsg = document.getElementById('errorMsg');
+        const controlsSection = document.getElementById('controls-section');
+        const playerControls = document.getElementById('playerControls');
+        const toggleViewBtn = document.getElementById('toggleViewBtn');
+        const sourceDetailsSection = document.getElementById('sourceDetailsSection');
+        let entryCount = 0;
+        
+        // State to store currently displayed sources for comparison
+        let currentSources = [];
+        // NEW: Map to store active Hls instances keyed by video element
+        const activeHlsInstances = new Map();
+
+        // Iframe URL Templates - ADDED Boxcast and cleaned up Stretch template
+        const TEMPLATES = {
+            // Updated Stretch template to use only ID (institution is ignored)
+            Stretch: (institution, id) => `https://ep.stretchlive.com/${id}/events/scheduled?autoPlay=true&mute=true`, 
+            YouTube: (id) => `https://www.youtube.com/embed/${id}?autoplay=1&mute=1`, 
+            BlueFrame: (id) => `https://vcloud.blueframetech.com/broadcast/embed/${id}?windowed=true&autoPlay=true&mute=true`, 
+            // Sidearm now uses the cleaned URL and the extracted Live ID
+            Sidearm: (url, id) => `https://${url}/showcase/embed.aspx?Live=${id}&autoplay=true&muted=true`, 
+            HLS: (id) => id, // For HLS, the ID is the direct m3u8 URL/path
+            // Boxcast only needs the Channel ID, which is the feedId
+            Boxcast: (id) => id,
+            Facebook: (url) => `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}&show_text=false&width=1280&mute=1`
+        };
+
+        /**
+         * Extracts the YouTube video ID from a URL or returns the input if it's already an ID.
+         * Supports standard 'watch?v=', short 'youtu.be/', and 'embed/' formats.
+         * @param {string} urlOrId The potential URL or video ID.
+         * @returns {string | null} The extracted video ID, or null if invalid.
+         */
+        function extractYouTubeId(urlOrId) {
+            if (!urlOrId) return null;
+
+            // Trim whitespace
+            urlOrId = urlOrId.trim();
+
+            // 1. Check if it looks like a valid 11-character ID (most common)
+            if (urlOrId.match(/^[a-zA-Z0-9_-]{11}$/)) {
+                return urlOrId;
+            }
+
+            // 2. Regex to match various YouTube URL formats
+            const patterns = [
+                // Standard: https://www.youtube.com/watch?v=ID...
+                /v=([a-zA-Z0-9_-]{11})/,
+                // Short URL: https://youtu.be/ID...
+                /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+                // Embed URL: https://www.youtube.com/embed/ID...
+                /embed\/([a-zA-Z0-9_-]{11})/
+            ];
+
+            for (const pattern of patterns) {
+                const match = urlOrId.match(pattern);
+                if (match && match[1]) {
+                    return match[1];
+                }
+            }
+
+            // 3. If no pattern matched, assume it's invalid
+            return null;
+        }
+
+
+        /**
+         * Cleans up a URL to extract the base domain (e.g., cumberlandspatriots.com).
+         * This is now only a helper for the main Sidearm parsing function.
+         * @param {string} url The raw URL input from the user.
+         * @returns {string} The cleaned domain (e.g., 'gowildcats.com').
+         */
+        function cleanDomain(url) {
+            try {
+                // Use URL object to reliably extract the hostname
+                const urlObject = new URL(url);
+                let hostname = urlObject.hostname;
+                // Remove 'www.' if present
+                if (hostname.startsWith('www.')) {
+                    hostname = hostname.substring(4);
+                }
+                return hostname;
+            } catch (e) {
+                // Fallback for invalid URLs that the browser might not parse correctly
+                let cleaned = url.replace(/^(https?:\/\/)?(www\.)?/, '');
+                cleaned = cleaned.replace(/\/.*$/, ''); // Remove path segments
+                return cleaned;
+            }
+        }
+
+        /**
+         * Parses a full Sidearm URL (e.g., https://cumberlandspatriots.com/watch/?Live=1152&type=Live)
+         * to extract the base URL and the Live ID.
+         * @param {string} fullUrl The raw URL input from the user.
+         * @returns {{sidearmUrl: string, feedId: string} | null} The extracted domain and ID, or null on failure.
+         */
+        function parseSidearmUrl(fullUrl) {
+            try {
+                // 1. Get the domain
+                const domain = cleanDomain(fullUrl);
+
+                // 2. Get the Live ID from the query parameters
+                const urlObject = new URL(fullUrl);
+                const liveId = urlObject.searchParams.get('Live');
+
+                if (domain && liveId) {
+                    return {
+                        sidearmUrl: domain,
+                        feedId: liveId
+                    };
+                }
+            } catch (e) {
+                console.error("Failed to parse Sidearm URL:", e);
+                // Return null if parsing fails (e.g., not a valid URL format)
+            }
+            return null;
+        }
+
+        /**
+         * Parses a Boxcast URL or raw ID to extract the Channel ID.
+         * Accepts a full URL containing /channel/ID or a raw 20-character ID.
+         * @param {string} fullUrl The raw URL or ID input from the user.
+         * @returns {string | null} The extracted Channel ID, or null on failure.
+         */
+        function parseBoxcastUrl(fullUrl) {
+            fullUrl = fullUrl.trim();
+
+            // 1. Try to extract the ID from a URL pattern (e.g., /channel/ID)
+            try {
+                const match = fullUrl.match(/channel\/([a-zA-Z0-9]+)/);
+                if (match && match[1]) {
+                    return match[1];
+                }
+            } catch (e) {
+                // Ignore parsing errors, proceed to checks below
+            }
+
+
+            return fullUrl;
+        }
+
+        // Function to determine the smallest square grid size (N x N)
+        function getGridSize(count) {
+            if (count === 0) return 1;
+            return Math.ceil(Math.sqrt(count));
+        }
+
+        // Helper function to check if two source objects are identical
+        function sourcesMatch(sourceA, sourceB) {
+            if (!sourceA || !sourceB) return false;
+            // Compare the fields relevant to generating the player
+            return sourceA.provider === sourceB.provider &&
+                   sourceA.feedId === sourceB.feedId &&
+                   sourceA.sidearmUrl === sourceB.sidearmUrl;
+        }
+
+        // NEW: Function to initialize HLS playback on a video element
+        function initializeHlsPlayer(videoElement, url) {
+            // Dispose of any existing HLS instance on this video element
+            if (activeHlsInstances.has(videoElement)) {
+                activeHlsInstances.get(videoElement).destroy();
+                activeHlsInstances.delete(videoElement);
+            }
+
+            if (Hls.isSupported()) {
+                const hls = new Hls();
+                hls.loadSource(url);
+                hls.attachMedia(videoElement);
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    videoElement.play().catch(e => console.log('HLS Playback started, but autoplay blocked:', e));
+                });
+                activeHlsInstances.set(videoElement, hls);
+            } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
+                // Fallback for native HLS support (Safari/iOS)
+                videoElement.src = url;
+                videoElement.addEventListener('loadedmetadata', function() {
+                    videoElement.play().catch(e => console.log('Native HLS Autoplay blocked:', e));
+                });
+            } else {
+                console.error("HLS is not supported in this browser.");
+                videoElement.innerHTML = '<p class="p-4 text-white text-center">HLS is not supported in this browser.</p>';
+            }
+        }
+
+        // NEW: Function to initialize Boxcast player
+        function initializeBoxcastPlayer(elementId, channelId) {
+            // Check if boxcast function is globally available from the script tag
+            console.log("Initializing Boxcast player for element:", elementId, "with channel ID:", channelId);
+            if (typeof boxcast === 'function') {
+                boxcast(`#${elementId}`).loadChannel(channelId, {
+                    autoplay: true, 
+                    showTitle: false,
+                    showDescription: false,
+                    showDetails: false,
+                    fitToElement: true, 
+                });
+            } else {
+                console.error("Boxcast script (v3.min.js) not loaded or recognized.");
+                const element = document.getElementById(elementId);
+                if (element) {
+                    element.innerHTML = '<p class="p-4 text-red-400 text-center">Boxcast player failed to load.</p>';
+                }
+            }
+        }
+        
+        // --- NATIVE BROWSER FULLSCREEN LOGIC ---
+
+        function showCustomMessage(message, type = 'error') {
+            errorMsg.textContent = message;
+            errorMsg.classList.remove('hidden');
+            errorMsg.classList.toggle('text-red-600', type === 'error');
+            errorMsg.classList.toggle('text-yellow-600', type === 'warning');
+            setTimeout(() => {
+                errorMsg.classList.add('hidden');
+                errorMsg.classList.remove('text-yellow-600');
+            }, 3000);
+        }
+
+        // Toggles the native browser fullscreen mode on the #results element
+        function toggleBrowserFullScreen() {
+            if (!document.fullscreenElement) {
+                // Request full screen on the results div (which holds the videos)
+                // This call must be triggered by a user gesture (like a click)
+                resultsDiv.requestFullscreen().catch(err => {
+                    // Handle failure (e.g., if fullscreen is denied by the browser/iframe)
+                    console.error("Fullscreen request failed:", err);
+                    showCustomMessage(`Fullscreen mode blocked by browser. Please check permissions. Error: ${err.message}`, 'error');
+                });
+            } else {
+                // Exit full screen
+                document.exitFullscreen();
+            }
+        }
+
+        // Event listener for native fullscreen state changes (triggered by button or ESC key)
+        document.addEventListener('fullscreenchange', () => {
+            const isBrowserFullScreen = !!document.fullscreenElement;
+            
+            // Note: When in native fullscreen, we treat it as if the controls are hidden.
+            if (isBrowserFullScreen) {
+                // Full screen activated: Hide controls, update button
+                controlsSection.classList.add('hidden');
+                sourceDetailsSection.classList.add('hidden');
+
+                toggleViewBtn.innerHTML = '';
+            } else {
+                // Full screen deactivated: Show controls, update button
+                controlsSection.classList.remove('hidden');
+                // Only show source details if there are videos loaded
+                if (currentSources.length > 0) {
+                    sourceDetailsSection.classList.remove('hidden');
+                }
+                
+                toggleViewBtn.innerHTML = '<i data-lucide="maximize" class="w-4 h-4 mr-1"></i>Toggle Full Screen';
+            }
+            lucide.createIcons();
+        });
+
+        // Toggle Full Screen button click handler
+        toggleViewBtn.addEventListener('click', () => {
+            // Only allow toggling if videos have been generated and the results are visible
+            if (!resultsDiv.classList.contains('hidden')) {
+                toggleBrowserFullScreen();
+            }
+        });
+
+        // --- FORM & DATA LOGIC ---
+        
+        // Function to create the HTML for a single source entry
+        function createSourceEntryHtml(index) {
+            return `
+                <div class="source-entry p-4 border border-gray-200 rounded-lg bg-white shadow-sm flex flex-col md:flex-row md:space-x-4 relative" data-index="${index}">
+                    <div class="flex-1 mb-3 md:mb-0">
+                        <label class="block text-xs font-medium text-gray-500 mb-1">Provider #${index + 1}</label>
+                        <select name="provider-${index}" required class="select-field provider-select w-full">
+                            <option value="">-- Select Provider --</option>
+                            <option value="HLS">HLS</option>
+                            <option value="BlueFrame">BlueFrame / Hudl</option>
+                            <option value="YouTube">YouTube</option>
+                            <option value="Stretch">Stretch</option>
+                            <option value="Sidearm">Sidearm</option>
+                            <option value="Boxcast">Boxcast</option>
+                            <option value="Facebook">Facebook</option>
+                        </select>
+                    </div>
+                    <div class="flex-1">
+                        <!-- feed-id-input is used for the main ID for all, or the full URL for Sidearm/HLS/Boxcast -->
+                        <label class="block text-xs font-medium text-gray-500 mb-1 feedIdLabel">Feed ID</label>
+                        <input type="text" name="feedId-${index}" required
+                               placeholder=""
+                               class="input-field feed-id-input w-full">
+                    </div>
+                    
+                    <!-- Remove Button -->
+                    <button type="button" class="remove-source-btn absolute top-2 right-2 p-1 text-red-400 hover:text-red-600 rounded-full transition duration-150" aria-label="Remove Source">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            `;
+        }
+
+        // Function to update the count on the submit button
+        function updateSubmitButtonCount() {
+            const count = container.querySelectorAll('.source-entry').length;
+            submitBtn.textContent = `Generate Multi-View (${count})`;
+            
+            lucide.createIcons();
+        }
+
+        // Function to add a new source entry
+        function addSourceEntry() {
+            const newIndex = entryCount;
+            const newEntry = document.createElement('div');
+            newEntry.innerHTML = createSourceEntryHtml(newIndex);
+            container.appendChild(newEntry.firstElementChild);
+            entryCount++;
+            updateSubmitButtonCount();
+        }
+
+        document.getElementById('addSourceBtn').addEventListener('click', addSourceEntry);
+
+        container.addEventListener('click', function(event) {
+            if (event.target.closest('.remove-source-btn')) {
+                const entryDiv = event.target.closest('.source-entry');
+                if (entryDiv) {
+                    if (container.querySelectorAll('.source-entry').length > 1) {
+                        entryDiv.remove();
+                        // Re-run the form submission logic to refresh the video grid and state
+                        form.dispatchEvent(new Event('submit')); 
+                        updateSubmitButtonCount();
+                    } else {
+                        showCustomMessage('You must have at least one video source entry.', 'warning');
+                    }
+                }
+            }
+        });
+
+        container.addEventListener('change', function(event) {
+            if (event.target.classList.contains('provider-select')) {
+                const entryDiv = event.target.closest('.source-entry');
+                const provider = event.target.value;
+                const feedIdInput = entryDiv.querySelector('.feed-id-input');
+                const feedIdLabel = entryDiv.querySelector('.feedIdLabel');
+
+                // Clear input value and reset placeholder
+                feedIdInput.value = '';
+                feedIdInput.placeholder = '';
+                feedIdLabel.textContent = 'Feed ID';
+
+                if (provider === 'BlueFrame') {
+                    feedIdLabel.textContent = 'vCloud ID';
+                    feedIdInput.placeholder = 'e.g., 12345';
+                }
+                else if (provider === 'YouTube') {
+                    // Updated placeholder to reflect both URL and ID support
+                    feedIdLabel.textContent = 'YouTube ID or URL';
+                    feedIdInput.placeholder = 'e.g., 2cJ_ma0kQfk or youtube.com/watch?v=ID';
+                }
+                else if (provider === 'Facebook') {
+                    feedIdLabel.textContent = 'Facebook Video URL';
+                    feedIdInput.placeholder = 'e.g., https://www.facebook.com/user/videos/123456789';
+                }
+                else if (provider === 'Sidearm') {
+                    // Prompt for the full URL
+                    feedIdLabel.textContent = 'Sidearm Full URL';
+                    feedIdInput.placeholder = 'e.g., https://team.com/watch/?Live=123';
+                } else if (provider === 'Stretch') {
+                    feedIdLabel.textContent = 'Stretch User';
+                    feedIdInput.placeholder = 'e.g., elms';
+                } else if (provider === 'HLS') {
+                    feedIdLabel.textContent = 'HLS URL (.m3u8 path)';
+                    feedIdInput.placeholder = 'e.g., https://example.com/stream.m3u8';
+                } else if (provider === 'Boxcast') {
+                    feedIdLabel.textContent = 'Boxcast Channel URL';
+                    feedIdInput.placeholder = 'e.g., https://boxcast.tv/channel/vkqdxtlf5etihdhxjb3u...';
+                }
+            }
+        });
+        
+        // Function to generate the HTML for a video player or placeholder
+        function generateVideoHtml(source) {
+            const boxcastUrlsToInit = [];
+            // --- Handle Grid Placeholder ---
+            if (source.provider === 'GridPlaceholder') {
+                return `
+                    <div class="video-container">
+                        <div class="absolute top-0 left-0 w-full h-full bg-gray-900 flex items-center justify-center">
+                            <p class="text-white text-center text-lg font-semibold">No Video Selected</p>
+                        </div>
+                    </div>
+                `;
+            }
+            // --- End Placeholder ---
+
+            let url = '';
+            let title = `${source.provider} Source #${source.index}`;
+            let videoElementId = `video-${source.index}`;
+
+            try {
+                switch (source.provider) {
+                    case 'Stretch':
+                        // Only the feedId (StretchID) is used
+                        url = TEMPLATES.Stretch(source.sidearmUrl, source.feedId); 
+                        break;
+                    case 'YouTube':
+                        // Use the already-parsed/validated ID from source.feedId
+                        if (!source.feedId) throw new Error("Invalid YouTube ID or URL format.");
+                        url = TEMPLATES.YouTube(source.feedId);
+                        break;
+                    case 'BlueFrame':
+                        url = TEMPLATES.BlueFrame(source.feedId);
+                        break;
+                    case 'Sidearm':
+                        // source.feedId is now the Live ID, source.sidearmUrl is the cleaned domain
+                        if (!source.sidearmUrl || !source.feedId) throw new Error("Sidearm requires a valid base URL and Live ID.");
+                        url = TEMPLATES.Sidearm(source.sidearmUrl, source.feedId);
+                        break;
+                    case 'HLS':
+                        title = `HLS Source #${source.index} (Direct URL)`;
+                        // HLS uses a <video> element which is already absolutely positioned by CSS
+                        // Note: The 'src' attribute is intentionally left empty/removed as HLS.js will set the source
+                        return `
+                            <div class="video-container">
+                                <video id="${videoElementId}" controls autoplay muted preload="auto" title="${title}" poster="https://placehold.co/1280x720/0f172a/ffffff?text=HLS+Source+%23${source.index} (Loading via HLS.js)">
+                                    <!-- Source tag is removed as HLS.js manages the stream -->
+                                    <p class="p-4 text-white text-center">Video player not supported.</p>
+                                </video>
+                            </div>
+                        `;
+                    case 'Boxcast':
+                        // Boxcast uses a custom script embed method
+                        const boxcastPlayerId = `boxcast-player-${source.index}`;
+                        // We push the necessary initialization data to a global array for post-render execution
+                        if (typeof window.boxcastInitQueue === 'undefined') {
+                            window.boxcastInitQueue = [];
+                        }
+                        window.boxcastInitQueue.push({ 
+                            elementId: boxcastPlayerId, 
+                            channelId: source.feedId 
+                        });
+                        
+                        return `
+                            <div class="video-container">
+                                <div id="${boxcastPlayerId}" class="boxcast-player-wrapper">
+                                    <a href="https://www.boxcast.com/view/#boxcast-channel" class="text-white text-xs p-2">
+                                        Loading BoxCast Channel...
+                                    </a>
+                                    <!-- Boxcast script will inject the player here -->
+                                </div>
+                            </div>
+                        `;
+                    case 'Facebook': // Add this case
+                        url = TEMPLATES.Facebook(source.feedId);
+                        break;
+                    default:
+                        // Placeholder for unsupported provider
+                        return `
+                            <div class="video-container border-2 border-red-500">
+                                <div class="absolute top-0 left-0 w-full h-full bg-red-800 flex items-center justify-center">
+                                    <p class="text-sm text-red-200 font-medium p-4 text-center">Unsupported Provider: ${source.provider}</p>
+                                </div>
+                            </div>
+                        `;
+                }
+
+                // Default iframe output for all external embeddable providers
+                return `
+                    <div class="video-container">
+                        <iframe id="${videoElementId}" src="${url}" title="${title}" allowfullscreen 
+                            ${source.provider === 'YouTube' ? 'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"' : ''}>
+                        </iframe>
+                    </div>
+                `;
+            } catch (e) {
+                // Error container
+                return `
+                    <div class="video-container border-2 border-red-500">
+                        <div class="absolute top-0 left-0 w-full h-full bg-red-800 flex items-center justify-center">
+                            <p class="text-sm text-red-200 font-medium p-4 text-center">Error in Source ${source.index}: ${e.message}</p>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        // Form Submission Handler
+        form.addEventListener('submit', function(event) {
+            event.preventDefault();
+
+            // Clear non-video state
+            errorMsg.classList.add('hidden');
+            resultOutput.innerHTML = '';
+            
+            const allEntries = container.querySelectorAll('.source-entry');
+            const sourcesData = [];
+            let isValid = true;
+
+            // Clear the Boxcast initialization queue before processing new data
+            window.boxcastInitQueue = [];
+
+            // 1. Iterate through all entries and collect data
+            allEntries.forEach((entry, index) => {
+                const providerSelect = entry.querySelector('.provider-select');
+                const feedIdInput = entry.querySelector('.feed-id-input');
+
+                const provider = providerSelect.value.trim();
+                const inputValue = feedIdInput.value.trim();
+                
+                // Reset border styling
+                providerSelect.classList.remove('border-red-500');
+                feedIdInput.classList.remove('border-red-500');
+                
+                let feedId = inputValue;
+                let sidearmUrl = ''; // Default empty, only set if Sidearm is parsed
+
+                if (!provider || !inputValue) {
+                    isValid = false;
+                    if (!provider) providerSelect.classList.add('border-red-500');
+                    if (!inputValue) feedIdInput.classList.add('border-red-500');
+                    return; // Skip invalid entry
+                }
+
+                if (provider === 'Sidearm') {
+                    const parsed = parseSidearmUrl(inputValue);
+                    if (parsed) {
+                        feedId = parsed.feedId;         // e.g., '1152'
+                        sidearmUrl = parsed.sidearmUrl; // e.g., 'cumberlandspatriots.com'
+                    } else {
+                        isValid = false;
+                        feedIdInput.classList.add('border-red-500');
+                        errorMsg.textContent = 'Sidearm URL must be a valid link with a "?Live=ID" parameter.';
+                        errorMsg.classList.remove('hidden');
+                        return; // Skip invalid entry
+                    }
+                } else if (provider === 'YouTube') {
+                    // NEW: Extract/validate YouTube ID from URL or ID input
+                    const extractedId = extractYouTubeId(inputValue);
+                    if (extractedId) {
+                        feedId = extractedId; // Use the cleaned ID
+                    } else {
+                        isValid = false;
+                        feedIdInput.classList.add('border-red-500');
+                        errorMsg.textContent = 'Invalid YouTube ID or URL format.';
+                        errorMsg.classList.remove('hidden');
+                        return; // Skip invalid entry
+                    }
+                } else if (provider === 'Boxcast') {
+                    // NEW: Extract/validate Boxcast Channel ID from URL
+                    const extractedId = parseBoxcastUrl(inputValue);
+                    if (extractedId) {
+                        feedId = extractedId; // Use the Channel ID
+                    } else {
+                        isValid = false;
+                        feedIdInput.classList.add('border-red-500');
+                        errorMsg.textContent = 'Invalid Boxcast Channel URL format. Must contain "/channel/ID".';
+                        errorMsg.classList.remove('hidden');
+                        return; // Skip invalid entry
+                    }
+                }
+                // All other providers fall through, retaining the default sidearmUrl = '' or HLS feedId = URL
+
+                sourcesData.push({
+                    provider: provider,
+                    feedId: feedId,
+                    sidearmUrl: sidearmUrl, // This will be the cleaned domain for Sidearm, or '' otherwise
+                    index: index + 1
+                });
+            });
+
+            if (!isValid) {
+                // If the error was already set by parsing, keep it. Otherwise, show generic error.
+                if (errorMsg.classList.contains('hidden')) {
+                    errorMsg.textContent = 'Please ensure all required fields are filled correctly.';
+                    errorMsg.classList.remove('hidden');
+                }
+                return;
+            }
+
+            const videoCount = sourcesData.length;
+            const newGridSize = getGridSize(videoCount);
+            const oldGridSize = getGridSize(currentSources.length);
+            const gridHasChanged = newGridSize !== oldGridSize;
+            
+            // Get existing video containers (iframe/video wrapper divs) before clearing the output
+            const existingContainers = Array.from(videoPlayerOutput.querySelectorAll('.video-container'));
+
+            // 2. Clear old HLS instances before potentially reusing elements
+            activeHlsInstances.forEach((hlsInstance, videoEl) => {
+                // Destroy instances associated with containers that will be removed or overwritten
+                if (!existingContainers.includes(videoEl.parentElement)) {
+                     hlsInstance.destroy();
+                }
+            });
+            // Clear the map entirely, as we'll re-populate it with only active instances later.
+            activeHlsInstances.clear(); 
+
+
+            // 3. Generate and display the video players
+            if (videoCount > 0) {
+                
+                // Clear the output to prepare for the new grid layout
+                videoPlayerOutput.innerHTML = '';
+                videoPlayerOutput.classList.add('video-grid');
+                videoPlayerOutput.setAttribute('data-cols', newGridSize);
+
+                const hlsUrlsToInit = [];
+                const boxcastUrlsToInit = []; // Array to collect Boxcast initialization data
+
+                // Iterate through the new data and decide whether to reuse or regenerate
+                sourcesData.forEach((newSource, index) => {
+                    const oldSource = currentSources[index];
+                    const existingContainer = existingContainers[index];
+                    
+                    // Reuse if: 
+                    // 1. The source data (provider/ID/URL) is identical to the previously rendered source at the same position.
+                    // 2. The grid layout has not changed (preventing re-layout-induced reloads).
+                    const shouldReuse = sourcesMatch(newSource, oldSource) && !gridHasChanged;
+                    
+                    let containerDiv;
+                    
+                    if (shouldReuse && existingContainer) {
+                        // Reuse the existing container element to preserve iframe/video state
+                        containerDiv = existingContainer;
+
+                        // For HLS, we still need to manage HLS.js if the container is reused
+                        if (newSource.provider === 'HLS') {
+                            const videoEl = containerDiv.querySelector('video');
+                            if (videoEl) hlsUrlsToInit.push({ el: videoEl, url: newSource.feedId });
+                        }
+                         // For Boxcast, we still need to re-initialize the player if the container is reused
+                        if (newSource.provider === 'Boxcast') {
+                             const playerId = `boxcast-player-${newSource.index}`;
+                             boxcastUrlsToInit.push({ elementId: playerId, channelId: newSource.feedId });
+                        }
+
+                    } else {
+                        // Generate a new container element and its content (will trigger reload)
+                        const tempDiv = document.createElement('div');
+                        // Use insertAdjacentHTML instead of innerHTML for better performance
+                        tempDiv.insertAdjacentHTML('beforeend', generateVideoHtml(newSource));
+                        containerDiv = tempDiv.firstElementChild;
+
+                        // If it's a new HLS or Boxcast element, prepare for initialization
+                        if (newSource.provider === 'HLS') {
+                            const videoEl = containerDiv.querySelector('video');
+                            if (videoEl) hlsUrlsToInit.push({ el: videoEl, url: newSource.feedId });
+                        } else if (newSource.provider === 'Boxcast') {
+                             const playerId = `boxcast-player-${newSource.index}`;
+                             boxcastUrlsToInit.push({ elementId: playerId, channelId: newSource.feedId });
+                        }
+                    }
+                    // Append the container (reused or new) to the output
+                    videoPlayerOutput.appendChild(containerDiv);
+                });
+                
+                // Add placeholders to fill the grid
+                const totalCells = newGridSize * newGridSize;
+                const placeholderCount = totalCells - videoCount;
+                for(let i = 0; i < placeholderCount; i++) {
+                     const tempDiv = document.createElement('div');
+                     // Use a special 'GridPlaceholder' provider type
+                     tempDiv.insertAdjacentHTML('beforeend', generateVideoHtml({provider: 'GridPlaceholder', index: videoCount + i + 1})); 
+                     videoPlayerOutput.appendChild(tempDiv.firstElementChild);
+                }
+                
+                // 4. Initialize HLS and Boxcast players AFTER all elements are in the DOM
+                hlsUrlsToInit.forEach(item => {
+                    initializeHlsPlayer(item.el, item.url);
+                });
+
+                boxcastUrlsToInit.forEach(item => {
+                    initializeBoxcastPlayer(item.elementId, item.channelId);
+                });
+                
+                // 5. Update Current State and show results
+                currentSources = sourcesData; // Store the successful new configuration
+                
+                resultsDiv.classList.remove('hidden');
+                sourceDetailsSection.classList.remove('hidden');
+
+
+                // 6. Display the collected source details
+                const detailHtml = sourcesData.map(source => `
+                    <div class="mb-3 p-3 border-b border-gray-100 last:mb-0 last:border-b-0 bg-gray-50 rounded-lg">
+                        <p class="text-sm font-semibold text-gray-800">Source #${source.index} - ${source.provider} (${newGridSize}x${newGridSize} Grid)</p>
+                        <p class="ml-2 text-xs">Feed ID/Channel ID: <span class="font-mono text-blue-600 break-all">${source.feedId}</span></p>
+                        ${source.sidearmUrl && source.provider === 'Sidearm' ? `<p class="ml-2 text-xs">Sidearm URL (Cleaned): <span class="font-mono text-blue-600 break-all">${source.sidearmUrl}</span></p>` : ''}
+                    </div>
+                `).join('');
+
+                resultOutput.innerHTML = detailHtml;
+
+                // 7. Request native fullscreen automatically after generation
+                toggleBrowserFullScreen();
+
+                // 8. Re-render icons
+                lucide.createIcons();
+            } else {
+                 showCustomMessage('No sources were entered.', 'warning');
+                 currentSources = []; // Clear state
+                 resultsDiv.classList.add('hidden');
+                 videoPlayerOutput.innerHTML = ''; // Clear video output
+            }
+        });
+
+        // Initialize with one source entry on load
+        addSourceEntry();
+        lucide.createIcons(); // Ensure initial icons are rendered
+    </script>
+
+</body>
+</html>

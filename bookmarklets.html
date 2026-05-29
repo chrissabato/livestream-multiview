@@ -1,0 +1,38 @@
+    <!-- Bookmarklet -->
+    <div class="p-4 max-w-xs mx-auto bg-orange-600 rounded-xl shadow-lg space-y-2 mb-6">
+        <h3 class=" font-semibold text-black">Hudl BlueFrame ID Bookmarklet</h3>
+        <p class="text-xs text-gray-950">
+            Drag the button directly onto your browser's bookmarks bar.
+        </p>
+        
+        <a 
+            href="javascript:(function(){const iframe=document.getElementById('broadcast-embed-iframe');if(iframe&&iframe.src){const url=iframe.src;const match=url.match(/embed\/(\d+)/);if(match&&match[1]){const broadcastId=match[1];navigator.clipboard.writeText(broadcastId).then(()=>{alert('Broadcast ID copied to clipboard:\n'+broadcastId);}).catch(err=>{console.error('Could not copy text: ',err);alert('Failed to copy the ID. Check console for details.');});}else{alert('Could not extract the broadcast ID from the iframe URL.');}}else{alert('Could not find video.');}})();"
+            class="text-sm block px-6 py-2 bg-stone-900 text-white font-bold rounded-lg shadow-md hover:bg-stone-950 transition duration-150 ease-in-out cursor-grab text-center"
+            title="Drag this link to your bookmarks bar"
+        >
+        BlueFrame ID From Hudl
+        </a>
+
+        <p class="text-xs text-gray-950">
+            After installing, click the bookmarklet while viewing a hudl video page to copy the broadcast ID to your clipboard.
+        </p>
+    </div>
+
+    <div class="p-4 max-w-xs mx-auto bg-orange-600 rounded-xl shadow-lg space-y-2 mb-6">
+        <h3 class=" font-semibold text-black">Boxcast Channel  Bookmarklet</h3>
+        <p class="text-xs text-gray-950">
+            Drag the button directly onto your browser's bookmarks bar.
+        </p>
+        
+        <a 
+            href="javascript:(function(){const%20e%3Ddocument.querySelector('div%5Bid%5E%3D%22boxcast-widget-%22%5D');if(e){const%20t%3De.id.split('-').pop();navigator.clipboard.writeText(t).then(()%3D%3E{alert('Boxcast%20ID%20successfully%20copied%20to%20clipboard%3A%20'+t)}).catch(e%3D%3E{console.error('Could%20not%20copy%20text%3A%20',e),alert('Could%20not%20copy%20Boxcast%20ID%20to%20clipboard.%20Check%20the%20console%20for%20details.')})}else%20alert('Boxcast%20widget%20element%20not%20found%20on%20this%20page.')})()" 
+            class="text-sm block px-6 py-2 bg-stone-900 text-white font-bold rounded-lg shadow-md hover:bg-stone-950 transition duration-150 ease-in-out cursor-grab text-center"
+            title="Drag this link to your bookmarks bar"
+        >
+       Boxcast Channel From Sidearm
+        </a>
+
+        <p class="text-xs text-gray-950">
+            After installing, click the bookmarklet while viewing a boxcast embed on sidearm to copy the broadcast ID to your clipboard.
+        </p>
+    </div>
